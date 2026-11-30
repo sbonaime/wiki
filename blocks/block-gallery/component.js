@@ -57,6 +57,11 @@ function labelFor(address) {
   }
 }
 
+function thumbnailFor(address) {
+  const prefix = '/_files/'
+  return address.startsWith(prefix) ? `/_thumb/path/${address.slice(prefix.length)}` : address
+}
+
 /**
  * Block Gallery
  *
@@ -594,7 +599,16 @@ https://example.com/photo-2.jpg`
               title="Enlarge Image"
               aria-label="View ${labelFor(address)} full size"
               @click=${() => this._show(index)}>
-              <img src=${address} alt=${labelFor(address)} loading="lazy" decoding="async" />
+              <img
+                src=${thumbnailFor(address)}
+                alt=${labelFor(address)}
+                loading="lazy"
+                decoding="async"
+                @error=${(event) => {
+                  if (event.currentTarget.getAttribute('src') !== address) {
+                    event.currentTarget.setAttribute('src', address)
+                  }
+                }} />
             </button>
           `
         )}

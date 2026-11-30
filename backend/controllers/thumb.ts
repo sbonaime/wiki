@@ -1,7 +1,7 @@
 import crypto from 'node:crypto'
 import { validate as uuidValidate } from 'uuid'
 import { mayReadAsset } from '../helpers/assetAccess.ts'
-import type { FastifyInstance } from 'fastify'
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 
 /**
  * Asked again on every use, and answered with a 304 while the ETag still matches.
@@ -12,6 +12,17 @@ import type { FastifyInstance } from 'fastify'
  * shared cache holding one reader's copy would hand it to the next reader along.
  */
 const THUMB_CACHE = 'private, no-cache'
+
+function sendThumbnail(req: FastifyRequest, reply: FastifyReply, preview: Buffer) {
+  const etag = `"${crypto.createHash('sha1').update(preview).digest('hex')}"`
+  reply.header('ETag', etag)
+  reply.header('Cache-Control', THUMB_CACHE)
+  reply.header('X-Content-Type-Options', 'nosniff')
+  if (req.headers['if-none-match'] === etag) {
+    return reply.code(304).send()
+  }
+  return reply.type('image/webp').send(preview)
+}
 
 /**
  * _thumb Routes
@@ -38,15 +49,26 @@ async function routes(app: FastifyInstance) {
       return reply.notFound('Thumbnail not found')
     }
 
-    const etag = `"${crypto.createHash('sha1').update(thumb.preview).digest('hex')}"`
-    reply.header('ETag', etag)
-    reply.header('Cache-Control', THUMB_CACHE)
-    reply.header('X-Content-Type-Options', 'nosniff')
-    if (req.headers['if-none-match'] === etag) {
-      return reply.code(304).send()
+    return sendThumbnail(req, reply, thumb.preview)
+  })
+
+  app.get<{ Params: { '*': string } }>('/path/*', async (req, reply) => {
+    const site = await WIKI.models.sites.getSiteByHostname({ hostname: req.hostname })
+    if (!site) {
+      return reply.notFound('Thumbnail not found')
     }
 
-    return reply.type('image/webp').send(thumb.preview)
+    const asset = await WIKI.models.assets.resolveAssetPath(site.id, req.params['*'] ?? '')
+    if (!asset || !asset.hasPreview || !mayReadAsset(req, site.id, asset)) {
+      return reply.notFound('Thumbnail not found')
+    }
+
+    const thumb = await WIKI.models.assets.getThumbnail(asset.id)
+    if (!thumb || !mayReadAsset(req, thumb.siteId, thumb)) {
+      return reply.notFound('Thumbnail not found')
+    }
+
+    return sendThumbnail(req, reply, thumb.preview)
   })
 }
 
